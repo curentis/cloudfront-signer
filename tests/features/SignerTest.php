@@ -17,13 +17,57 @@ it('generates a valid signed url string', function () {
         ->toContain('Key-Pair-Id=K2JC3X6EXAMPLE');
 });
 
-it('uses custom expiration when provided', function () {
-    $url     = 'https://cdn.curentis.com/video.mp4';
-    $expires = now()->addMinutes(10);
+function expiresOf(string $signedUrl): int
+{
+    parse_str((string) parse_url($signedUrl, PHP_URL_QUERY), $query);
 
-    $signedUrl = CloudFrontSignerFacade::sign($url, $expires);
+    return (int) $query['Expires'];
+}
 
-    expect($signedUrl)->toContain('Expires='.(time() + $expires->getTimestamp()));
+it('uses a DateTimeInterface as the exact expiry time', function (DateTimeInterface $expires) {
+    $signedUrl = CloudFrontSignerFacade::sign('https://cdn.curentis.com/video.mp4', $expires);
+
+    expect(expiresOf($signedUrl))->toBe($expires->getTimestamp());
+})->with([
+    'Carbon'            => fn () => now()->addMinutes(10),
+    'DateTimeImmutable' => fn () => new DateTimeImmutable('+7 days'),
+    'other timezone'    => fn () => new DateTimeImmutable('+1 hour', new DateTimeZone('Asia/Kolkata')),
+]);
+
+it('treats an integer expiry as seconds from now', function () {
+    $before    = time();
+    $signedUrl = CloudFrontSignerFacade::sign('https://cdn.curentis.com/video.mp4', 600);
+
+    expect(expiresOf($signedUrl))->toBeGreaterThanOrEqual($before + 600)->toBeLessThanOrEqual(time() + 600);
+});
+
+it('uses the configured default expiry as seconds from now', function () {
+    config()->set('cloudfront-signer.default_expiration', 120);
+
+    $before    = time();
+    $signedUrl = CloudFrontSignerFacade::sign('https://cdn.curentis.com/video.mp4');
+
+    expect(expiresOf($signedUrl))->toBeGreaterThanOrEqual($before + 120)->toBeLessThanOrEqual(time() + 120);
+});
+
+it('rejects a Unix timestamp passed as an integer', function () {
+    CloudFrontSignerFacade::sign('https://cdn.curentis.com/video.mp4', time() + 600);
+})->throws(InvalidArgumentException::class);
+
+it('rejects a Unix timestamp configured as the default expiry', function () {
+    config()->set('cloudfront-signer.default_expiration', time() + 600);
+
+    CloudFrontSignerFacade::sign('https://cdn.curentis.com/video.mp4');
+})->throws(InvalidArgumentException::class);
+
+it('draws the line between an offset and a timestamp at one billion', function () {
+    $before    = time();
+    $signedUrl = CloudFrontSignerFacade::sign('https://cdn.curentis.com/video.mp4', 999_999_999);
+
+    expect(expiresOf($signedUrl))->toBeGreaterThanOrEqual($before + 999_999_999);
+
+    expect(fn () => CloudFrontSignerFacade::sign('https://cdn.curentis.com/video.mp4', 1_000_000_000))
+        ->toThrow(InvalidArgumentException::class);
 });
 
 it('signs url using private key file path', function () {
@@ -68,7 +112,7 @@ it('produces identical signatures for both key file and key content', function (
     $keyPath    = __DIR__.'/../fixtures/dummy.pem';
     $keyContent = file_get_contents($keyPath);
     $url        = 'https://cdn.curentis.com/video.mp4';
-    $timestamp  = now()->addHours(1)->getTimestamp();
+    $expiresAt  = now()->addHours(1);
 
     // Sign using file path
     $signerFromFile = new CloudFrontSigner(
@@ -76,7 +120,7 @@ it('produces identical signatures for both key file and key content', function (
         region: 'us-east-1',
         privateKeyPath: $keyPath,
     );
-    $signedUrlFromFile = $signerFromFile->sign($url, $timestamp);
+    $signedUrlFromFile = $signerFromFile->sign($url, $expiresAt);
 
     // Sign using content
     $signerFromContent = new CloudFrontSigner(
@@ -84,7 +128,7 @@ it('produces identical signatures for both key file and key content', function (
         region: 'us-east-1',
         privateKeyContent: $keyContent,
     );
-    $signedUrlFromContent = $signerFromContent->sign($url, $timestamp);
+    $signedUrlFromContent = $signerFromContent->sign($url, $expiresAt);
 
     // Both should produce identical signatures
     expect($signedUrlFromFile)->toEqual($signedUrlFromContent);
@@ -94,7 +138,7 @@ it('prefers private key content over file path when both provided', function () 
     $keyPath    = __DIR__.'/../fixtures/dummy.pem';
     $keyContent = file_get_contents($keyPath);
     $url        = 'https://cdn.curentis.com/video.mp4';
-    $timestamp  = now()->addHours(1)->getTimestamp();
+    $expiresAt  = now()->addHours(1);
 
     // Create signer with both path and content
     $signer = new CloudFrontSigner(
@@ -104,7 +148,7 @@ it('prefers private key content over file path when both provided', function () 
         privateKeyContent: $keyContent,
     );
 
-    $signedUrl = $signer->sign($url, $timestamp);
+    $signedUrl = $signer->sign($url, $expiresAt);
 
     expect($signedUrl)
         ->toBeString()
