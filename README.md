@@ -127,10 +127,10 @@ $url = 'https://cdn.yoursite.com/videos/intro.mp4';
 // Use the default expiration defined in config
 $signedUrl = CloudFrontSigner::sign($url);
 
-// Custom expiration via Carbon or any DateTimeInterface
+// Exact expiry time via Carbon or any DateTimeInterface
 $signedUrl = CloudFrontSigner::sign($url, now()->addDays(7));
 
-// Custom expiration via seconds offset
+// Lifetime in seconds from now (passing a Unix timestamp here throws)
 $signedUrl = CloudFrontSigner::sign($url, 86400); // expires in 24 hours
 ```
 

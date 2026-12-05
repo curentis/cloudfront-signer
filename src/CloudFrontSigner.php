@@ -7,10 +7,14 @@ namespace Curentis\CloudFrontSigner;
 use Aws\CloudFront\CloudFrontClient;
 use Curentis\CloudFrontSigner\Contracts\Signer;
 use DateTimeInterface;
+use InvalidArgumentException;
 use RuntimeException;
 
 readonly class CloudFrontSigner implements Signer
 {
+    /** An integer expiry this large is a Unix timestamp, not a lifetime (about 31 years). */
+    private const TIMESTAMP_THRESHOLD = 1_000_000_000;
+
     private CloudFrontClient $client;
 
     private ?string $privateKeyPath;
@@ -43,7 +47,7 @@ readonly class CloudFrontSigner implements Signer
     {
         $signParams = [
             'url'         => $url,
-            'expires'     => time() + $this->resolveExpiry($expires),
+            'expires'     => $this->resolveExpiry($expires),
             'key_pair_id' => $this->keyPairId,
         ];
 
@@ -58,23 +62,30 @@ readonly class CloudFrontSigner implements Signer
         return $this->client->getSignedUrl($signParams);
     }
 
+    /**
+     * Resolve the Unix timestamp at which the signed URL expires.
+     * A date is used as given; an integer is a number of seconds from now.
+     */
     private function resolveExpiry(int|DateTimeInterface|null $expires): int
     {
         if ($expires instanceof DateTimeInterface) {
             return $expires->getTimestamp();
         }
 
-        if (is_int($expires)) {
-            return $expires;
+        if ($expires === null) {
+            $default = config('cloudfront-signer.default_expiration');
+            $expires = is_numeric($default) ? (int) $default : 3600; // Provide a safe default
         }
 
-        $expires = config('cloudfront-signer.default_expiration');
-
-        if (!is_numeric($expires)) {
-            $expires = 3600; // Provide a safe default
+        // A timestamp passed by mistake would keep the URL valid for decades
+        // once added to the current time, so refuse it.
+        if ($expires >= self::TIMESTAMP_THRESHOLD) {
+            throw new InvalidArgumentException(
+                'An integer expiry is a number of seconds from now. Pass a DateTimeInterface to set an exact time.'
+            );
         }
 
-        return (int) $expires;
+        return time() + $expires;
     }
 
     /**
