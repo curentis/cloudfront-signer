@@ -13,7 +13,7 @@ jobs:
       pull-requests: read
     steps:
       - name: "Remove Stale Branches"
-        uses: fpicalausa/remove-stale-branches@v2.4.0
+        uses: fpicalausa/remove-stale-branches@v2.6.1
         with:
           # Mark as stale after 7 days
           days-before-branch-stale: 7
