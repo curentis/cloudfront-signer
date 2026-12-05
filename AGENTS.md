@@ -86,10 +86,4 @@ This package decides who can download private content. Treat these as hard rules
 
 ## Skills
 
-Read the matching guide before the task. Each is a `SKILL.md` under `.agents/skills/`. `.claude/skills/` holds symlinks to them; on Windows without symlink support, read the originals.
-
-| Skill | Use when |
-|---|---|
-| `verify-changes` | Checking any change before commit or PR |
-| `update-dependencies` | Updating Composer packages or handling a security advisory |
-| `release` | Publishing a version or explaining the automated release |
+Task guides live in `.agents/skills/<name>/SKILL.md`: before a task, read the one whose `description` matches it.
