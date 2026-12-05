@@ -36,14 +36,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          author="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq "
+          filter="
             [ .[]
               | select(.merged_at != null
                   and .base.ref == \"main\"
                   and .head.ref == \"${UPDATE_BRANCH}\"
                   and .head.repo.full_name == \"${GITHUB_REPOSITORY}\"
                   and .user.type == \"Bot\")
-            ][0].user.login // empty")"
+            ][0].user.login // empty"
+          # The commit-to-pull-request link can lag just after a merge.
+          author=""
+          for attempt in 1 2 3; do
+            author="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq "$filter")"
+            [[ -n "$author" || "$attempt" -eq 3 ]] && break
+            sleep 20
+          done
           if [[ -z "$author" ]]; then
             echo "Not an automated dependency merge; nothing to release."
             exit 0

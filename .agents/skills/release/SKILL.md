@@ -38,6 +38,6 @@ gh release create vX.Y.Z --target main --generate-notes --latest
 
 | Symptom | Cause |
 |---|---|
-| Dependency workflow fails at the token step | The GitHub App variable or secret is missing. See `docs/automation.md`. |
+| Dependency workflow fails at "Check setup" | The GitHub App variable or secret is missing. See `docs/automation.md`. |
 | PR opens but never merges | A required check failed, `main` moved ahead, or auto-merge is disabled in repository settings. |
 | Release job says it declined | Unreleased source or constraint changes exist. Release manually. |

@@ -12,7 +12,7 @@ Until this is done, the weekly run fails at "Open pull request" and nothing is m
 
 1. Create a GitHub App owned by your account. Turn the webhook off. Repository permissions: **Contents: read and write**, **Pull requests: read and write**. Nothing else.
 2. Install it on this repository only.
-3. In repository **Settings → Environments**, create `release-automation`. Under deployment branches, allow only `main`. Do not add required reviewers, or the run will wait for a person.
+3. In repository **Settings → Environments**, create `release-automation`, or open it if a workflow run already created it (GitHub creates it with no restrictions). Before adding the secret, set deployment branches to `main` only. Do not add required reviewers, or the run will wait for a person.
 4. In that environment add variable `RELEASE_APP_CLIENT_ID` (the App's client ID) and secret `RELEASE_APP_PRIVATE_KEY` (a private key generated for the App). Delete the downloaded key file afterwards.
 5. In **Settings → General**, enable **Allow auto-merge**.
 6. Run **Weekly Dependency Update** from the Actions tab and watch the first release.
@@ -21,8 +21,9 @@ Until this is done, the weekly run fails at "Open pull request" and nothing is m
 
 - Applications that install this package ignore its `composer.lock`. These patch releases keep this repository current; they do not change what users receive.
 - No release is made when `src/`, `config/` or `composer.json` have unreleased changes. The release run fails so that you notice; release manually.
-- A failing check leaves the pull request open. The next weekly run rebuilds the branch from `main`. If `main` moves while a pull request is open, it waits until that run.
-- `composer audit` findings are warnings in the run log, not failures.
+- A failing check leaves the pull request open. The next weekly run with updates rebuilds the branch from `main`. If `main` moves while a pull request is open, it waits until that run. A pull request left idle is closed by the stale pull request workflow.
+- Closing the bot's pull request does not reject an update: the next run proposes it again. To hold a package back, constrain it in `composer.json`.
+- Composer 2.9 and later refuse to resolve versions with known security advisories. If an advisory has no fixed version your constraints allow, the weekly run fails and nothing is updated until you act (see Composer's `audit` settings). The later `composer audit` step only warns.
 - Auto-merge relies on the ruleset requiring no approvals. Requiring a review, including making `CODEOWNERS` match files, stops it.
 - GitHub disables scheduled workflows in public repositories after 60 days without repository activity.
 

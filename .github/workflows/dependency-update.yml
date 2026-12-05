@@ -91,7 +91,8 @@ jobs:
       - run: vendor/bin/pint --test
       - run: bash .github/scripts/test-next-release.sh
 
-      # Reported, not enforced: an advisory with no fix must not block other fixes.
+      # Informational. Composer itself already refuses to resolve versions with known
+      # advisories during the update above.
       - run: composer audit --locked --abandoned=report || echo "::warning::composer audit reported problems"
 
   open-pr:

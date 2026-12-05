@@ -86,7 +86,7 @@ This package decides who can download private content. Treat these as hard rules
 
 ## Skills
 
-Read the matching guide before the task. Each is a `SKILL.md` under `.agents/skills/`.
+Read the matching guide before the task. Each is a `SKILL.md` under `.agents/skills/`. `.claude/skills/` holds symlinks to them; on Windows without symlink support, read the originals.
 
 | Skill | Use when |
 |---|---|
