@@ -22,7 +22,7 @@ Until this is done, the weekly run fails at "Open pull request" and nothing is m
 - Applications that install this package ignore its `composer.lock`. These patch releases keep this repository current; they do not change what users receive.
 - No release is made when `src/`, `config/` or `composer.json` have unreleased changes. The release run fails so that you notice; release manually.
 - A failing check leaves the pull request open. The next weekly run with updates rebuilds the branch from `main`. If `main` moves while a pull request is open, it waits until that run. A pull request left idle is closed by the stale pull request workflow.
-- Closing the bot's pull request does not reject an update: the next run proposes it again. To hold a package back, constrain it in `composer.json`.
+- Closing the bot's pull request does not reject an update: the next run proposes it again. To hold a package back, constrain it in `composer.json`; that change reaches every application installing the package and needs a manual release.
 - Composer 2.9 and later refuse to resolve versions with known security advisories. If an advisory has no fixed version your constraints allow, the weekly run fails and nothing is updated until you act (see Composer's `audit` settings). The later `composer audit` step only warns.
 - Auto-merge relies on the ruleset requiring no approvals. Requiring a review, including making `CODEOWNERS` match files, stops it.
 - GitHub disables scheduled workflows in public repositories after 60 days without repository activity.
