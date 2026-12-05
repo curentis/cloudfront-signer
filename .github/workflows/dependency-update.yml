@@ -1,0 +1,176 @@
+name: Weekly Dependency Update
+
+# Updates composer.lock, verifies it, then opens a pull request set to auto-merge.
+# Owner setup is described in docs/automation.md.
+
+on:
+  schedule:
+    - cron: '17 4 * * 1' # Mondays 04:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependency-update
+  cancel-in-progress: false
+
+env:
+  UPDATE_BRANCH: chore/auto-dependency-update
+  PHP_VERSION: '8.4' # the committed lock needs PHP >= 8.4.1
+
+jobs:
+  resolve:
+    name: Resolve new lock file
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.update.outputs.changed }}
+      lock_sha256: ${{ steps.update.outputs.lock_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          tools: composer:v2
+          coverage: none
+
+      # --no-install with scripts and plugins off: no package code runs here.
+      - id: update
+        run: |
+          set -euo pipefail
+          composer update --no-install --no-scripts --no-plugins --no-interaction --no-progress 2>&1 | tee update.log
+          if git diff --quiet -- composer.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "lock_sha256=$(sha256sum composer.lock | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.update.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-update
+          path: |
+            composer.lock
+            update.log
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    name: Verify new lock file
+    needs: resolve
+    if: needs.resolve.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # runs third-party code, so no write access and no secrets
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dependency-update
+          path: ${{ runner.temp }}/update
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: openssl, mbstring, dom
+          tools: composer:v2
+          coverage: none
+
+      - run: cp "$RUNNER_TEMP/update/composer.lock" composer.lock
+      - run: composer install --prefer-dist --no-interaction --no-progress
+      - run: composer test
+      - run: composer phpstan
+      - run: vendor/bin/pint --test
+      - run: bash .github/scripts/test-next-release.sh
+
+      # Informational. Composer itself already refuses to resolve versions with known
+      # advisories during the update above.
+      - run: composer audit --locked --abandoned=report || echo "::warning::composer audit reported problems"
+
+  open-pr:
+    name: Open pull request
+    needs: [resolve, verify]
+    if: github.ref == 'refs/heads/main' && needs.resolve.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    environment: release-automation
+    permissions:
+      contents: read # writes use the GitHub App token below
+    steps:
+      - name: Check setup
+        env:
+          CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$CLIENT_ID" || -z "$PRIVATE_KEY" ]]; then
+            echo "::error::GitHub App is not configured. See docs/automation.md."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dependency-update
+          path: ${{ runner.temp }}/update
+
+      - name: Apply the verified lock file
+        env:
+          EXPECTED: ${{ needs.resolve.outputs.lock_sha256 }}
+        run: |
+          set -euo pipefail
+          echo "$EXPECTED  $RUNNER_TEMP/update/composer.lock" | sha256sum --check --strict
+          cp "$RUNNER_TEMP/update/composer.lock" composer.lock
+
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Push branch, open pull request, enable auto-merge
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          title="chore(deps): update composer dependencies"
+          bot="${APP_SLUG}[bot]"
+          bot_id="$(gh api "/users/${bot}" --jq .id)"
+
+          git config user.name "$bot"
+          git config user.email "${bot_id}+${bot}@users.noreply.github.com"
+          git switch -C "$UPDATE_BRANCH"
+          git add composer.lock
+          git commit -m "$title"
+          gh auth setup-git
+          # The branch belongs to this workflow and is rebuilt from main each run.
+          git push --force origin "HEAD:refs/heads/${UPDATE_BRANCH}"
+          head_sha="$(git rev-parse HEAD)"
+
+          {
+            echo "Automated weekly \`composer update\`. The lock file passed tests, PHPStan and Pint."
+            echo
+            echo '```'
+            grep -E '^ +- (Upgrading|Downgrading|Locking|Removing) ' "$RUNNER_TEMP/update/update.log" | head -c 50000 || true
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+
+          number="$(gh pr list --head "$UPDATE_BRANCH" --base main --state open --json number --jq '.[0].number // empty')"
+          if [[ -z "$number" ]]; then
+            gh pr create --base main --head "$UPDATE_BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr edit "$number" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          gh pr merge "$UPDATE_BRANCH" --auto --squash --match-head-commit "$head_sha"

@@ -1,0 +1,15 @@
+# Keeps the commit-pinned GitHub Actions current. Composer is handled by
+# .github/workflows/dependency-update.yml.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: 'chore(ci)'
+    groups:
+      actions:
+        patterns: ['*']

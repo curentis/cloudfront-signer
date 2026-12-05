@@ -1,0 +1,4 @@
+# Keep repository tooling out of the package that Composer users download.
+/.agents        export-ignore
+/AGENTS.md      export-ignore
+/docs           export-ignore

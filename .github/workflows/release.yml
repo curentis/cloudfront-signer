@@ -1,0 +1,99 @@
+name: Automated Patch Release
+
+# Publishes a patch release after the weekly dependency pull request merges.
+# Every other change to composer.lock is ignored.
+
+on:
+  push:
+    branches: [main]
+    paths: [composer.lock]
+
+permissions: {}
+
+concurrency:
+  group: automated-release
+  cancel-in-progress: false
+
+env:
+  UPDATE_BRANCH: chore/auto-dependency-update
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release-automation
+    permissions:
+      contents: read # the release itself uses the GitHub App token
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Was this the automated dependency pull request?
+        id: origin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          filter="
+            [ .[]
+              | select(.merged_at != null
+                  and .base.ref == \"main\"
+                  and .head.ref == \"${UPDATE_BRANCH}\"
+                  and .head.repo.full_name == \"${GITHUB_REPOSITORY}\"
+                  and .user.type == \"Bot\")
+            ][0].user.login // empty"
+          # The commit-to-pull-request link can lag just after a merge.
+          author=""
+          for attempt in 1 2 3; do
+            author="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq "$filter")"
+            [[ -n "$author" || "$attempt" -eq 3 ]] && break
+            sleep 20
+          done
+          if [[ -z "$author" ]]; then
+            echo "Not an automated dependency merge; nothing to release."
+            exit 0
+          fi
+          changed="$(git diff --name-only "${GITHUB_SHA}^" "$GITHUB_SHA")"
+          if [[ "$changed" != "composer.lock" ]]; then
+            echo "::error::Automated merge changed more than composer.lock; not releasing."
+            exit 1
+          fi
+          echo "author=$author" >> "$GITHUB_OUTPUT"
+
+      - name: Choose version
+        id: version
+        if: steps.origin.outputs.author != ''
+        run: |
+          set -uo pipefail
+          status=0
+          version="$(bash .github/scripts/next-release.sh "$GITHUB_SHA")" || status=$?
+          if [[ "$status" -eq 3 ]]; then
+            echo "::error::Automated release declined. Release manually (see .agents/skills/release)."
+          fi
+          [[ "$status" -eq 0 ]] || exit "$status"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - id: app
+        if: steps.version.outputs.version != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Publish release
+        if: steps.version.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          AUTHOR: ${{ steps.origin.outputs.author }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$AUTHOR" != "${APP_SLUG}[bot]" ]]; then
+            echo "::error::Pull request author ${AUTHOR} is not the release app; not releasing."
+            exit 1
+          fi
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --latest
