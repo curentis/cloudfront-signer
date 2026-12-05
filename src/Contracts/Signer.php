@@ -6,6 +6,7 @@ namespace Curentis\CloudFrontSigner\Contracts;
 
 use DateTimeInterface;
 use http\Exception\RuntimeException;
+use InvalidArgumentException;
 
 /**
  * Interface Signer
@@ -31,10 +32,12 @@ interface Signer
      * - Otherwise, privateKeyPath is used to load the key from disk
      *
      * @param  string  $url  The full CloudFront URL to sign.
-     * @param  int|DateTimeInterface|null  $expires  The expiration time (Unix timestamp or DateTime).
-     *                                               If null, uses the default expiration from config.
+     * @param  int|DateTimeInterface|null  $expires  A DateTimeInterface is the exact expiry time.
+     *                                               An integer is a number of seconds from now.
+     *                                               If null, uses the default expiration (seconds) from config.
      * @return string The fully qualified signed URL.
      *
+     * @throws InvalidArgumentException If an integer expiry is a Unix timestamp instead of an offset.
      * @throws RuntimeException If neither privateKeyPath nor privateKeyContent is available.
      * @throws RuntimeException If the private key file cannot be read (file-based approach).
      */
